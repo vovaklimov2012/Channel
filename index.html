@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<title>Імітація ТБ</title>
+<style>
+  body, html { 
+    margin: 0; 
+    height: 100%; 
+    background: black; 
+    display: flex; 
+    justify-content: center; 
+    align-items: center; 
+  }
+
+  #videoWrapper {
+    position: relative;
+    width: 100vw;      
+    height: 100vh;     
+    border: 5px solid white;  /* рамка навколо відео */
+    box-sizing: border-box;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: black;
+    overflow: hidden;
+  }
+
+  video, img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain; /* зберігає пропорції */
+  }
+
+  #soundButton {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    padding: 10px 20px;
+    font-size: 18px;
+    cursor: pointer;
+    z-index: 10;
+  }
+</style>
+</head>
+<body>
+
+<div id="videoWrapper">
+  <video id="tv" autoplay></video>
+  <img id="nosignal" src="nosignal.png" style="display:none;">
+</div>
+<button id="soundButton">Sound On</button>
+
+<script>
+const video = document.getElementById('tv');
+const nosignal = document.getElementById('nosignal');
+const soundButton = document.getElementById('soundButton');
+
+let schedule = [];
+let soundEnabled = false;
+
+// Web Audio API для 1кГц тону
+let audioCtx, oscillator;
+
+function playTestTone() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    oscillator = audioCtx.createOscillator();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(1000, audioCtx.currentTime);
+    oscillator.connect(audioCtx.destination);
+    oscillator.start();
+  }
+}
+
+function stopTestTone() {
+  if (oscillator) {
+    oscillator.stop();
+    oscillator.disconnect();
+    oscillator = null;
+    audioCtx = null;
+  }
+}
+
+// Завантаження розкладу з programs.txt
+async function loadSchedule() {
+  try {
+    const response = await fetch('programs.txt?' + Date.now());
+    const text = await response.text();
+    schedule = text.split('\n').map(line => {
+      const parts = line.split('-');
+      if (parts.length < 2) return null;
+
+      const file = parts[0].trim();
+      const timeAndDuration = parts[1].trim().split(' ');
+      if (timeAndDuration.length < 2) return null;
+
+      const [hourMin, duration] = timeAndDuration;
+      const [hour, min] = hourMin.split(':').map(Number);
+
+      return {
+        file,
+        start: hour*60 + min,
+        duration: parseInt(duration)
+      };
+    }).filter(x => x);
+  } catch (e) {
+    console.error('Не вдалося завантажити розклад:', e);
+  }
+}
+
+// Оновлення відео по поточному часу
+function updateVideo() {
+  const now = new Date();
+  const minutes = now.getHours() * 60 + now.getMinutes();
+  
+  const current = schedule.find(v => minutes >= v.start && minutes < v.start + v.duration);
+
+  if (current) {
+    nosignal.style.display = 'none';
+    video.style.display = 'block';
+    stopTestTone(); // зупиняємо тон
+
+    const secondsIntoVideo = (minutes - current.start) * 60 + now.getSeconds();
+
+    if (video.src.indexOf(current.file) === -1) { // нове відео
+      video.src = current.file;
+      video.currentTime = secondsIntoVideo;
+      video.play();
+      video.muted = !soundEnabled;
+    } else {
+      if (Math.abs(video.currentTime - secondsIntoVideo) > 2) {
+        video.currentTime = secondsIntoVideo;
+      }
+    }
+  } else {
+    video.style.display = 'none';
+    nosignal.style.display = 'block';
+
+    video.pause();        // зупиняємо відео
+    video.muted = true;   // вимикаємо звук
+    stopTestTone();       // зупиняємо старий тон
+    if (soundEnabled) playTestTone(); // програємо тон
+  }
+}
+
+// Функція для увімкнення звуку
+soundButton.addEventListener('click', () => {
+  soundEnabled = true;
+  video.muted = false;
+  soundButton.style.display = 'none';
+});
+
+// Початкове завантаження та оновлення кожні 5 секунд
+async function tick() {
+  await loadSchedule();
+  updateVideo();
+}
+
+tick();
+setInterval(tick, 5000);
+</script>
+
+</body>
+</html>
